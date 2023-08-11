@@ -1,6 +1,7 @@
 from __future__ import absolute_import
 from __future__ import print_function
 import os
+import subprocess
 import stat
 from functools import partial
 from multiprocessing import Pool
@@ -94,10 +95,22 @@ def run_command(dry_run, command, pre_cmd=''):
         command = pre_cmd + command
     if not dry_run:
         print('>> ' + command)
-        return os.system(command)
+        process = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        out, err = process.communicate()
+        print(out)
+        return out
     else:
         print('[DRY-RUN]: ' + command)
 
+def append_line_to_file(file_name, line):
+    if os.path.exists(file_name):
+        # File exists, open in append mode
+        with open(file_name, 'a') as file:
+            file.write(line + '\n')
+    else:
+        # File doesn't exist, create and append line
+        with open(file_name, 'w') as file:
+            file.write(line + '\n')
 
 class CombineToolBase:
     description = 'Base class that passes through all arguments to combine and handles job creation and submission'
@@ -298,7 +311,16 @@ class CombineToolBase:
             self.create_job_script(commands, script_name, self.job_mode == "script")
             full_script = os.path.abspath(script_name)
             logname = full_script.replace('.sh', '_%A_%a.log')
-            run_command(self.dry_run, 'sbatch --array=1-%i -o %s %s %s' % (jobs, logname, self.bopts, full_script))
+            out = run_command(self.dry_run, 'sbatch --array=1-%i -o %s %s %s' % (jobs, logname, self.bopts, full_script))
+            # Hopefully get it from the printed 'Submitted batch job 465503'
+            job_id = out.split()[-1]
+            all_job_ids = []
+            # Add the numbers for the array of jobs
+            for i in range(1, jobs + 1):
+                all_job_ids.append("{}_{}".format(job_id, i))
+            file_name = "jobs.txt"
+            for job_id in all_job_ids:
+                append_line_to_file(file_name, job_id)
         if self.job_mode == 'condor':
             outscriptname = 'condor_%s.sh' % self.task_name
             subfilename = 'condor_%s.sub' % self.task_name
